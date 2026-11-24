@@ -2,8 +2,9 @@ from json import tool
 import json
 from openai import OpenAI
 from dotenv import load_dotenv
-from tools import TOOLS, FUNCTION_NAME_TO_FUNCTION_MAP
+from tools import TOOLS, run_tool
 import os
+from Utilities.utilities import log
 from tools import get_stock_price
 
 
@@ -48,23 +49,15 @@ while True:
         )
 
         msg = response.choices[0].message
+        
         if not msg.tool_calls:
             break  #if no tool calls are present in the response from LLM model then break the loop
+
+        log(f"Step {step+1}: model requested {len(msg.tool_calls)} tool calls.")  #log the number of tool calls requested by the model in this step
         messages.append(msg)
 
         for tool_call in msg.tool_calls:
-            func_name = tool_call.function.name
-            func_args = {}
-            try:
-
-                func_args = json.loads(tool_call.function.arguments or "{}")  #original arguments in stringified json format we convert into dict using json.loads
-
-                fn = FUNCTION_NAME_TO_FUNCTION_MAP[func_name]
-                result = fn(**func_args)
-
-            except Exception as e:
-                result = f"Error while running function {func_name}: {str(e)}"
-
+            result = run_tool(tool_call)  #run the tool and get the result
             messages.append(
                 {
                     "role":"tool",
@@ -92,7 +85,7 @@ while True:
         }
     )
 
-    print("Assistant:" + msg.content)  #response from LLM model :qwen:1.7b
+    print("Assistant:" + (msg.content or ""))  #response from LLM model :qwen:1.7b   #if msg content is None then print empty string instead of None
 
     
    
