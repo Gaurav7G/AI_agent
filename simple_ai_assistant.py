@@ -45,34 +45,41 @@ def stream_chat(history):
     calls = {}  # dictionary to store tool calls, where key is the index of the tool call and value is a SimpleNamespace object representing the tool call.
     labels_printed = False  # Flag to track if labels(Assistant: ) have been printed (as this is a streaming response, we don't want to print the labels multiple times)
 
-    for chunk in stream:
-        if not chunk.choices:
-            continue
-        delta = chunk.choices[0].delta
+    #Streaming started
+    try:
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
 
-        # 1. Content Streaming: Do we have message (content) from the LLM
-        if delta.content:
-            if not labels_printed:
-                print("Assistant:", end="", flush=True)
-                labels_printed = True
-            print(delta.content, end="", flush=True)
-            full_response += delta.content
+            # 1. Content Streaming: Do we have message (content) from the LLM
+            if delta.content:
+                if not labels_printed:
+                    print("Assistant:", end="", flush=True)
+                    labels_printed = True
+                print(delta.content, end="", flush=True)
+                full_response += delta.content
 
-        #2. Tool Calls
+            #2. Tool Calls
 
-        for tc in (delta.tool_calls or []):
-            obj = calls.setdefault(
-                tc.index,
-                SimpleNamespace(id=None,function=SimpleNamespace(name="",arguments=""))
-            )
+            for tc in (delta.tool_calls or []):
+                obj = calls.setdefault(
+                    tc.index,
+                    SimpleNamespace(id=None,function=SimpleNamespace(name="",arguments=""))
+                )
 
-            if tc.id:
-                obj.id = tc.id
-            if tc.function and tc.function.name:
-                obj.function.name += tc.function.name
-            if tc.function and tc.function.arguments:
-                obj.function.arguments += tc.function.arguments
+                if tc.id:
+                    obj.id = tc.id
+                if tc.function and tc.function.name:
+                    obj.function.name += tc.function.name
+                if tc.function and tc.function.arguments:
+                    obj.function.arguments += tc.function.arguments
+
     
+    except KeyboardInterrupt:
+        print("\n {Stopped By You}")
+        calls = {}  # Clear the tool calls if the user interrupts the streaming
+
     if labels_printed:
         print()  #Move to the next line after the assistant's response is fully printed.
     
@@ -118,7 +125,6 @@ while True:
     for step in range(MAX_STEPS):
         full_response,tool_calls = stream_chat(messages)
 
-        # msg = response.choices[0].message
         
         if not tool_calls:
             break  #if no tool calls are present in the response from LLM model then break the loop
