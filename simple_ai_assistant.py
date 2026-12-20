@@ -4,6 +4,7 @@ from openai import OpenAI
 from dotenv import load_dotenv
 from tools import TOOLS, run_tool
 import os
+from types import SimpleNamespace
 from Utilities.utilities import log
 from tools import get_stock_price
 
@@ -27,6 +28,79 @@ MAX_STEPS = 5
 #     }
 # )
 
+def stream_chat(history):
+    """
+    Streams the response from the model and collects any tool calls made by the model.
+
+    """
+
+    stream = client.chat.completions.create(
+             model=os.getenv("MODEL"),
+             messages=history,
+             tools=TOOLS,
+             stream=True,
+    )
+
+    full_response = ""
+    calls = {}  # dictionary to store tool calls, where key is the index of the tool call and value is a SimpleNamespace object representing the tool call.
+    labels_printed = False  # Flag to track if labels(Assistant: ) have been printed (as this is a streaming response, we don't want to print the labels multiple times)
+
+    for chunk in stream:
+        if not chunk.choices:
+            continue
+        delta = chunk.choices[0].delta
+
+        # 1. Content Streaming: Do we have message (content) from the LLM
+        if delta.content:
+            if not labels_printed:
+                print("Assistant:", end="", flush=True)
+                labels_printed = True
+            print(delta.content, end="", flush=True)
+            full_response += delta.content
+
+        #2. Tool Calls
+
+        for tc in (delta.tool_calls or []):
+            obj = calls.setdefault(
+                tc.index,
+                SimpleNamespace(id=None,function=SimpleNamespace(name="",arguments=""))
+            )
+
+            if tc.id:
+                obj.id = tc.id
+            if tc.function and tc.function.name:
+                obj.function.name += tc.function.name
+            if tc.function and tc.function.arguments:
+                obj.function.arguments += tc.function.arguments
+    
+    if labels_printed:
+        print()  #Move to the next line after the assistant's response is fully printed.
+    
+    calls_list = []  # Convert the dictionary of tool calls into a list of SimpleNamespace objects, sorted by their index. so we can iterate over them in the order they were called by the model.
+    for key in sorted(calls):
+        calls_list.append(calls[key])
+    
+    return full_response, calls_list
+
+def build_tool_calls_payload(tool_calls):
+    """
+    Converts our collected tool calls into the dict format that the API expects inside an assistant message.
+
+    """
+
+    payload = []  #List of dictionaries (map), each representing a tool call
+    for tool_call in tool_calls:
+        tool_call_dict = {
+            "id": tool_call.id,
+            "type": "function",
+            "function":{
+                "name": tool_call.name,
+                "arguments": tool_call.arguments,
+            },
+        }
+        payload.append(tool_call_dict)
+
+    return payload
 
 while True:
     user_input = input("\nGAURAV:")
@@ -42,21 +116,22 @@ while True:
      )    
     #Chained tool calling
     for step in range(MAX_STEPS):
-        response = client.chat.completions.create(
-        model=os.getenv("MODEL"),
-        messages=messages,
-        tools=TOOLS,
-        )
+        full_response,tool_calls = stream_chat(messages)
 
-        msg = response.choices[0].message
+        # msg = response.choices[0].message
         
-        if not msg.tool_calls:
+        if not tool_calls:
             break  #if no tool calls are present in the response from LLM model then break the loop
 
-        log(f"Step {step+1}: model requested {len(msg.tool_calls)} tool calls.")  #log the number of tool calls requested by the model in this step
-        messages.append(msg)
+        log(f"Step {step+1}: model requested {len(tool_calls)} tool calls.")  #log the number of tool calls requested by the model in this step
+        
+        messages.append({
+            "role": "assistant", 
+            "content": full_response,
+            "tool_calls": build_tool_calls_payload(tool_calls)   #as tool_calls is a list of ToolCall objects, we need to convert it into a list of dictionaries to be JSON serializable.
+        })
 
-        for tool_call in msg.tool_calls:
+        for tool_call in tool_calls:
             result = run_tool(tool_call)  #run the tool and get the result
             messages.append(
                 {
@@ -78,14 +153,9 @@ while True:
         print("Assistant:" + fallback)  #response from LLM model :qwen:1.7b
                 
         
-    messages.append(
-        {
-            "role":"assistant",
-            "content": msg.content  #we can access variable outside the loop as well.
-        }
-    )
 
-    print("Assistant:" + (msg.content or ""))  #response from LLM model :qwen:1.7b   #if msg content is None then print empty string instead of None
+
+    
 
     
    
